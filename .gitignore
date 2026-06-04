@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+
+venv/
+.env
+
+data/user_history.json
+
+.vscode/
+.idea/
