@@ -8,3 +8,8 @@ data/user_history.json
 
 .vscode/
 .idea/
+
+# Build artifacts
+dist/
+build/
+.deps_ok

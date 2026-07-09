@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
 from pathlib import Path
+from poster_fetcher import get_poster
 
 class CollaborativeRecommender:
 
@@ -22,6 +23,12 @@ class CollaborativeRecommender:
         # store index mapping once
         self.movie_ids = self.user_movie_matrix.index.tolist()
 
+        # fast movie_id -> row-position lookup (avoids repeated list.index() scans)
+        self.movie_id_to_pos = {mid: pos for pos, mid in enumerate(self.movie_ids)}
+
+        # cache of similarity vectors per movie_id, filled in lazily on first use
+        self._sim_cache = {}
+
         # lookup tables
         self.movie_id_to_title = dict(
             zip(self.movies["movieId"], self.movies["title"])
@@ -38,10 +45,12 @@ class CollaborativeRecommender:
     #
     def _get_similarities(self, movie_id):
 
-        if movie_id not in self.movie_ids:
-            return None
+        if movie_id in self._sim_cache:
+            return self._sim_cache[movie_id]
 
-        idx = self.movie_ids.index(movie_id)
+        idx = self.movie_id_to_pos.get(movie_id)
+        if idx is None:
+            return None
 
         movie_vector = self.user_movie_matrix.iloc[idx].values.reshape(1, -1)
 
@@ -50,7 +59,30 @@ class CollaborativeRecommender:
             self.user_movie_matrix.values
         ).flatten()
 
+        self._sim_cache[movie_id] = sims
         return sims
+
+    #
+    # Single-pair lookup — used by hybrid scoring so we don't have to
+    # re-run the full recommend() pipeline (rank + sort + slice) for
+    # every candidate movie. Reuses the cached similarity vector.
+    #
+    def get_similarity_score(self, title, candidate_title):
+        movie_id = self.title_to_movie_id.get(title)
+        candidate_id = self.title_to_movie_id.get(candidate_title)
+
+        if movie_id is None or candidate_id is None:
+            return 0.0
+
+        sims = self._get_similarities(movie_id)
+        if sims is None:
+            return 0.0
+
+        candidate_pos = self.movie_id_to_pos.get(candidate_id)
+        if candidate_pos is None:
+            return 0.0
+
+        return round(float(sims[candidate_pos]), 3)
 
     # 
     # Recommendation
@@ -81,7 +113,7 @@ class CollaborativeRecommender:
                 "title": self.movie_id_to_title.get(similar_movie_id, "Unknown"),
                 "score": round(float(score), 3)
             })
-
+        
         return results
 
 
@@ -91,8 +123,6 @@ if __name__ == "__main__":
         (Path.cwd() / "ratings.csv"),
         (Path.cwd() / "movies.csv")
     )
-    Path.glob()
-    
     results = collab.recommend("Toy Story (1995)", n=10)
 
     print("\nRecommendations:\n")

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MPC Movie Recommender</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#09090f;--bg2:#111119;--bg3:#191924;--bg4:#22222e;
+  --gold:#d4a843;--gold2:#b8912e;--gold-g:rgba(212,168,67,.22);
+  --red:#e74c3c;--green:#2ecc71;
+  --t:#e8e6e3;--t2:#9e9e9e;--t3:#5e5e5e;
+  --brd:#2a2a36;--r:10px;
+}
+html{font-size:15px}
+body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--t);min-height:100vh}
+a{color:var(--gold);text-decoration:none}
+::-webkit-scrollbar{width:7px}
+::-webkit-scrollbar-track{background:var(--bg)}
+::-webkit-scrollbar-thumb{background:var(--brd);border-radius:4px}
+
+/* ---- LOADING ---- */
+#overlay{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9999;transition:opacity .5s}
+#overlay.done{opacity:0;pointer-events:none}
+.spin{width:56px;height:56px;border:4px solid var(--brd);border-top-color:var(--gold);border-radius:50%;animation:sp .9s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#overlay h2{margin-top:20px;color:var(--gold);font-weight:600;letter-spacing:.5px}
+#overlay p{color:var(--t2);margin-top:6px;font-size:.88rem}
+
+/* ---- TOP BAR ---- */
+.top{display:flex;align-items:center;justify-content:space-between;padding:12px 28px;background:linear-gradient(180deg,#101018,var(--bg));border-bottom:1px solid var(--brd);position:sticky;top:0;z-index:100}
+.brand{display:flex;align-items:center;gap:10px}
+.brand h1{font-size:1.2rem;font-weight:700;background:linear-gradient(135deg,var(--gold),#f0d078);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.nav{display:flex;gap:5px}
+.nav button{background:0 0;border:1px solid var(--brd);color:var(--t2);padding:6px 15px;border-radius:6px;cursor:pointer;font-size:.84rem;transition:.2s}
+.nav button:hover,.nav button.on{border-color:var(--gold);color:var(--gold);background:var(--gold-g)}
+
+/* ---- CONTAINER ---- */
+.wrap{max-width:1100px;margin:0 auto;padding:24px 20px 60px}
+.sec{display:none}.sec.on{display:block;animation:fu .3s ease}
+@keyframes fu{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.sh h2{font-size:1.4rem;font-weight:700;color:var(--gold);margin-bottom:4px}
+.sh p{color:var(--t2);font-size:.88rem;margin-bottom:20px}
+
+/* ---- SEARCH PANEL ---- */
+.panel{background:var(--bg2);border:1px solid var(--brd);border-radius:var(--r);padding:22px;margin-bottom:18px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.fld{display:flex;flex-direction:column;gap:4px}
+.fld label{font-size:.72rem;text-transform:uppercase;letter-spacing:.7px;color:var(--t2)}
+.fld input,.fld select{background:var(--bg3);border:1px solid var(--brd);color:var(--t);padding:9px 13px;border-radius:6px;font-size:.92rem;outline:0;transition:border .2s}
+.fld input:focus,.fld select:focus{border-color:var(--gold)}
+.fld input::placeholder{color:var(--t3)}
+.f-title{flex:1;min-width:240px;position:relative}
+.f-genre{min-width:150px}.f-n{min-width:85px}
+
+/* autocomplete */
+.ac{position:absolute;top:100%;left:0;right:0;background:var(--bg3);border:1px solid var(--brd);border-top:0;border-radius:0 0 6px 6px;max-height:250px;overflow-y:auto;z-index:50;display:none}
+.ac.open{display:block}
+.ac-i{padding:9px 13px;cursor:pointer;border-bottom:1px solid var(--brd);transition:background .12s}
+.ac-i:last-child{border-bottom:0}
+.ac-i:hover,.ac-i.hl{background:var(--bg4)}
+.ac-i b{font-weight:600}.ac-i small{display:block;font-size:.76rem;color:var(--t2);margin-top:2px}
+
+/* chips */
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:5px;background:var(--gold-g);border:1px solid var(--gold2);color:var(--gold);padding:4px 11px;border-radius:18px;font-size:.84rem}
+.chip span{cursor:pointer;font-weight:700;margin-left:2px}.chip span:hover{color:var(--red)}
+
+/* mode toggle */
+.mode{display:flex;align-items:center;gap:9px;margin-top:14px}
+.mode label{font-size:.8rem;color:var(--t2)}
+.sw{position:relative;width:44px;height:22px;background:var(--brd);border-radius:11px;cursor:pointer;transition:background .3s}
+.sw.on{background:var(--gold2)}
+.sw i{position:absolute;top:2px;left:2px;width:18px;height:18px;background:#fff;border-radius:50%;transition:transform .3s}
+.sw.on i{transform:translateX(22px)}
+.ml{font-size:.82rem;font-weight:600}
+.ml.fast{color:var(--green)}.ml.hyb{color:var(--gold)}
+.mh{color:var(--t3);font-size:.74rem;margin-left:4px}
+
+/* buttons */
+.btn{padding:9px 22px;border:0;border-radius:6px;font-size:.88rem;font-weight:600;cursor:pointer;transition:.2s;display:inline-flex;align-items:center;gap:5px}
+.btn1{background:linear-gradient(135deg,var(--gold2),var(--gold));color:#111}
+.btn1:hover{filter:brightness(1.12);box-shadow:0 0 14px var(--gold-g)}
+.btn1:disabled{opacity:.35;cursor:not-allowed;filter:none;box-shadow:none}
+.btn2{background:var(--bg3);border:1px solid var(--brd);color:var(--t2)}
+.btn2:hover{border-color:var(--gold2);color:var(--t)}
+.acts{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+
+/* inline loader */
+.ld{display:none;align-items:center;gap:9px;padding:36px 0;justify-content:center;color:var(--t2)}
+.ld.on{display:flex}
+.ld .ms{width:22px;height:22px;border:3px solid var(--brd);border-top-color:var(--gold);border-radius:50%;animation:sp .8s linear infinite}
+
+/* ---- CARDS ---- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.card{background:var(--bg3);border:1px solid var(--brd);border-radius:var(--r);padding:18px;position:relative;overflow:hidden;transition:.25s}
+.card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--gold2),var(--gold),var(--gold2));opacity:0;transition:opacity .25s}
+.card:hover{border-color:var(--gold2);transform:translateY(-2px);box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.card:hover::before{opacity:1}
+.card .rk{position:absolute;top:10px;right:12px;font-size:1.5rem;font-weight:800;color:var(--gold2);opacity:.2}
+.card .ti{font-size:1.02rem;font-weight:700;color:#fff;margin-bottom:7px;padding-right:28px}
+.card .gs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+.gt{font-size:.68rem;text-transform:uppercase;letter-spacing:.4px;padding:2px 7px;border-radius:3px;background:rgba(212,168,67,.1);color:var(--gold);border:1px solid rgba(212,168,67,.18)}
+.card .st{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px;font-size:.8rem;color:var(--t2)}
+.card .st b{color:var(--t)}
+.card .re{font-size:.78rem;color:var(--gold2);font-style:italic;margin-bottom:8px}
+.card .ca{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.cb{font-size:.73rem;padding:4px 10px;border-radius:4px;border:1px solid var(--brd);background:0 0;color:var(--t2);cursor:pointer;transition:.2s}
+.cb:hover{border-color:var(--gold2);color:var(--gold)}
+.cb.im{border-color:#dba506;color:#dba506}.cb.im:hover{background:rgba(219,165,6,.1)}
+.cb.wa:hover{color:var(--green);border-color:var(--green)}
+.cb.dl:hover{color:var(--red);border-color:var(--red)}
+
+.nores{text-align:center;padding:44px 20px;color:var(--t2);grid-column:1/-1}
+
+/* ---- HISTORY ---- */
+.hgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:700px){.hgrid{grid-template-columns:1fr}}
+.hpan{background:var(--bg2);border:1px solid var(--brd);border-radius:var(--r);padding:18px}
+.hpan h3{font-size:.95rem;color:var(--gold);margin-bottom:12px}
+.hi{display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--brd)}
+.hi:last-child{border-bottom:0}
+.hi .ht{font-size:.88rem}.hi .hs{color:var(--gold);font-size:.82rem}
+.hi button{background:0 0;border:0;color:var(--t3);cursor:pointer;font-size:.78rem;transition:color .2s}
+.hi button:hover{color:var(--red)}
+.hemp{color:var(--t3);font-size:.84rem;padding:16px 0;text-align:center}
+
+/* ---- MODAL ---- */
+.mo{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:500}
+.mo.open{display:flex}
+.mb{background:var(--bg2);border:1px solid var(--brd);border-radius:var(--r);padding:26px 30px;min-width:320px;max-width:400px;box-shadow:0 4px 24px rgba(0,0,0,.5);animation:fu .25s ease}
+.mb h3{color:var(--gold);margin-bottom:6px}
+.mb p{color:var(--t2);font-size:.86rem;margin-bottom:16px}
+.stars{display:flex;gap:5px;justify-content:center;margin-bottom:18px}
+.stars .s{font-size:2rem;cursor:pointer;color:var(--brd);transition:.15s}
+.stars .s:hover,.stars .s.on{color:var(--gold);transform:scale(1.12)}
+.macts{display:flex;gap:8px;justify-content:flex-end}
+
+/* ---- TOAST ---- */
+.tc{position:fixed;bottom:20px;right:20px;z-index:600;display:flex;flex-direction:column;gap:7px}
+.toast{background:var(--bg3);border:1px solid var(--brd);border-left:3px solid var(--gold);padding:10px 18px;border-radius:6px;font-size:.84rem;box-shadow:0 4px 16px rgba(0,0,0,.4);animation:si .3s ease;transition:opacity .3s}
+.toast.err{border-left-color:var(--red)}.toast.ok{border-left-color:var(--green)}
+@keyframes si{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+
+/* ---- RESULTS INFO ---- */
+.ri{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.ri span{color:var(--t2);font-size:.84rem}
+
+.foot{text-align:center;padding:20px;color:var(--t3);font-size:.72rem;border-top:1px solid var(--brd);margin-top:36px}
+</style>
+</head>
+<body>
+
+<!-- LOADING -->
+<div id="overlay">
+  <div class="spin"></div>
+  <h2>MPC Movie Recommender</h2>
+  <p id="ov-msg">Loading recommendation engine...</p>
+</div>
+
+<!-- TOP BAR -->
+<div class="top">
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="color:var(--gold)">
+      <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/>
+      <circle cx="12" cy="5" r="1" fill="currentColor"/><circle cx="12" cy="19" r="1" fill="currentColor"/>
+      <circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/>
+    </svg>
+    <h1>MPC Movie Recommender</h1>
+  </div>
+  <div class="nav">
+    <button class="on" data-s="recommend">&#127916; Recommend</button>
+    <button data-s="foryou">&#10024; For You</button>
+    <button data-s="history">&#128218; History</button>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <!-- ============ RECOMMEND ============ -->
+  <div class="sec on" id="s-recommend">
+    <div class="sh">
+      <h2>&#127916; Get Recommendations</h2>
+      <p>Search for one or more movies and discover what to watch next.</p>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <div class="fld f-title" id="sf">
+          <label>Movie Title</label>
+          <input type="text" id="si" placeholder="Type a movie name..." autocomplete="off" spellcheck="false">
+          <div class="ac" id="acd"></div>
+        </div>
+        <div class="fld f-genre">
+          <label>Genre Filter</label>
+          <select id="gsel"><option value="">All Genres</option></select>
+        </div>
+        <div class="fld f-n">
+          <label>Results</label>
+          <select id="nsel">
+            <option value="4">4</option><option value="6">6</option>
+            <option value="8" selected>8</option><option value="10">10</option>
+            <option value="15">15</option>
+          </select>
+        </div>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="mode">
+        <label>Mode:</label>
+        <div class="sw" id="msw"><i></i></div>
+        <span class="ml fast" id="mlbl">Fast (Content)</span>
+        <span class="mh" id="mhint">instant results</span>
+      </div>
+      <div class="acts">
+        <button class="btn btn2" onclick="clearAll()">Clear</button>
+        <button class="btn btn1" id="gobtn" disabled onclick="doRec()">&#128269; Get Recommendations</button>
+      </div>
+    </div>
+    <div class="ld" id="rl"><div class="ms"></div><span>Finding the best movies for you...</span></div>
+    <div class="ri" id="rri" style="display:none"><span id="rrc"></span></div>
+    <div class="grid" id="rg"></div>
+  </div>
+
+  <!-- ============ FOR YOU ============ -->
+  <div class="sec" id="s-foryou">
+    <div class="sh">
+      <h2>&#10024; Personalized For You</h2>
+      <p>Recommendations based on your watch history and ratings.</p>
+    </div>
+    <button class="btn btn1" onclick="doPers()">&#128260; Generate Recommendations</button>
+    <div class="ld" id="pl"><div class="ms"></div><span>Analysing your taste profile...</span></div>
+    <div class="ri" id="pri" style="display:none"><span id="prc"></span></div>
+    <div class="grid" id="pg" style="margin-top:16px"></div>
+  </div>
+
+  <!-- ============ HISTORY ============ -->
+  <div class="sec" id="s-history">
+    <div class="sh">
+      <h2>&#128218; Your History</h2>
+      <p>Movies you've watched and rated, and movies you've disliked.</p>
+    </div>
+    <button class="btn btn2" onclick="loadHist()" style="margin-bottom:16px">&#128260; Refresh</button>
+    <div class="hgrid">
+      <div class="hpan"><h3>&#127916; Watched</h3><div id="wl"></div></div>
+      <div class="hpan"><h3>&#128078; Disliked</h3><div id="dl"></div></div>
+    </div>
+  </div>
+
+  <div class="foot">MPC Movie Recommender &mdash; Built by Denver &mdash; Powered by MovieLens</div>
+</div>
+
+<!-- RATING MODAL -->
+<div class="mo" id="rmod">
+  <div class="mb">
+    <h3>&#11088; Rate This Movie</h3>
+    <p id="rm-t"></p>
+    <div class="stars" id="spk">
+      <span class="s" data-v="1">&#9733;</span>
+      <span class="s" data-v="2">&#9733;</span>
+      <span class="s" data-v="3">&#9733;</span>
+      <span class="s" data-v="4">&#9733;</span>
+      <span class="s" data-v="5">&#9733;</span>
+    </div>
+    <div class="macts">
+      <button class="btn btn2" onclick="closeModal()">Cancel</button>
+      <button class="btn btn1" onclick="saveRate()">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="tc" id="tc"></div>
+
+<script>
+/* ============ STATE ============ */
+const S={sel:[],hybrid:false,rateMov:null,rateVal:3,acHL:-1,acList:[]};
+const $=id=>document.getElementById(id);
+
+/* ============ INIT ============ */
+(async()=>{
+  const ov=$('overlay'),msg=$('ov-msg');
+  for(;;){
+    try{
+      const r=await(await fetch('/api/status')).json();
+      if(r.ready){msg.textContent='Loaded '+r.movies.toLocaleString()+' movies!';await sl(500);ov.classList.add('done');loadGenres();break}
+      if(r.error){msg.textContent='Error: '+r.error;break}
+    }catch(e){}
+    await sl(400);
+  }
+})();
+function sl(ms){return new Promise(r=>setTimeout(r,ms))}
+
+/* ============ NAV ============ */
+document.querySelectorAll('.nav button').forEach(b=>{
+  b.addEventListener('click',()=>{
+    document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('on'));
+    document.querySelectorAll('.sec').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    $('s-'+b.dataset.s).classList.add('on');
+    if(b.dataset.s==='history')loadHist();
+  });
+});
+
+/* ============ GENRES ============ */
+async function loadGenres(){
+  try{
+    const gs=await(await fetch('/api/genres')).json();
+    const sel=$('gsel');
+    gs.forEach(g=>{const o=document.createElement('option');o.value=g;o.textContent=g;sel.appendChild(o)});
+  }catch(e){}
+}
+
+/* ============ AUTOCOMPLETE ============ */
+const si=$('si'),acd=$('acd');
+let acT=null;
+si.addEventListener('input',()=>{
+  clearTimeout(acT);
+  const q=si.value.trim();
+  if(q.length<2){clAC();return}
+  acT=setTimeout(()=>fetchAC(q),180);
+});
+si.addEventListener('keydown',e=>{
+  if(!acd.classList.contains('open')){if(e.key==='Enter'){e.preventDefault();doRec()}return}
+  const L=S.acList;
+  if(e.key==='ArrowDown'){e.preventDefault();S.acHL=Math.min(S.acHL+1,L.length-1);hlAC()}
+  else if(e.key==='ArrowUp'){e.preventDefault();S.acHL=Math.max(S.acHL-1,0);hlAC()}
+  else if(e.key==='Enter'){e.preventDefault();if(S.acHL>=0&&S.acHL<L.length)pickAC(L[S.acHL])}
+  else if(e.key==='Escape')clAC();
+});
+document.addEventListener('click',e=>{if(!$('sf').contains(e.target))clAC()});
+
+async function fetchAC(q){
+  try{
+    const items=await(await fetch('/api/search?q='+encodeURIComponent(q))).json();
+    S.acList=items;S.acHL=-1;
+    if(!items.length){clAC();return}
+    acd.innerHTML=items.map((m,i)=>'<div class="ac-i" data-i="'+i+'" onmousedown="pickIdx('+i+')"><b>'+esc(m.title)+'</b><small>'+esc(m.genres)+' &middot; &#11088; '+m.avg_rating+' &middot; '+m.votes.toLocaleString()+' votes</small></div>').join('');
+    acd.classList.add('open');
+  }catch(e){clAC()}
+}
+function hlAC(){acd.querySelectorAll('.ac-i').forEach((el,i)=>el.classList.toggle('hl',i===S.acHL))}
+function pickIdx(i){pickAC(S.acList[i])}
+function pickAC(m){
+  if(S.sel.find(x=>x.title===m.title)){clAC();si.value='';toast('Already selected','err');return}
+  S.sel.push(m);renderChips();si.value='';clAC();updBtn();
+}
+function clAC(){acd.classList.remove('open');acd.innerHTML='';S.acList=[];S.acHL=-1}
+
+/* ============ CHIPS ============ */
+function renderChips(){
+  $('chips').innerHTML=S.sel.map((m,i)=>'<div class="chip">'+esc(m.title)+' <span onclick="rmChip('+i+')">&times;</span></div>').join('');
+  updBtn();
+}
+function rmChip(i){S.sel.splice(i,1);renderChips()}
+function clearAll(){S.sel=[];si.value='';renderChips();$('rg').innerHTML='';$('rri').style.display='none'}
+function updBtn(){$('gobtn').disabled=S.sel.length===0}
+
+/* ============ MODE TOGGLE ============ */
+$('msw').addEventListener('click',()=>{
+  S.hybrid=!S.hybrid;
+  $('msw').classList.toggle('on',S.hybrid);
+  $('mlbl').textContent=S.hybrid?'Hybrid (Content + Collaborative)':'Fast (Content)';
+  $('mlbl').className='ml '+(S.hybrid?'hyb':'fast');
+  $('mhint').textContent=S.hybrid?'better quality, takes longer':'instant results';
+});
+
+/* ============ RECOMMEND ============ */
+async function doRec(){
+  if(!S.sel.length)return;
+  const titles=S.sel.map(m=>m.title);
+  const genre=$('gsel').value;
+  const n=+$('nsel').value;
+  const mode=S.hybrid?'hybrid':'content';
+  $('rg').innerHTML='';$('rri').style.display='none';$('rl').classList.add('on');
+  try{
+    const r=await(await fetch('/api/recommend',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({titles,mode,genre_filter:genre||null,n})})).json();
+    $('rl').classList.remove('on');
+    if(r.error){toast(r.error,'err');return}
+    showCards(r.results,$('rg'),$('rri'),$('rrc'));
+  }catch(e){$('rl').classList.remove('on');toast('Request failed','err')}
+}
+
+/* ============ PERSONALIZED ============ */
+async function doPers(){
+  $('pg').innerHTML='';$('pri').style.display='none';$('pl').classList.add('on');
+  try{
+    const r=await(await fetch('/api/personalized')).json();
+    $('pl').classList.remove('on');
+    if(r.error){toast(r.error,'err');return}
+    showCards(r.results,$('pg'),$('pri'),$('prc'));
+  }catch(e){$('pl').classList.remove('on');toast('Request failed','err')}
+}
+
+/* ============ RENDER CARDS ============ */
+function showCards(results,grid,infoEl,countEl){
+  if(!results||!results.length){
+    grid.innerHTML='<div class="nores">No recommendations found. Try different movies or remove the genre filter.</div>';
+    infoEl.style.display='none';return;
+  }
+  countEl.textContent=results.length+' movie'+(results.length>1?'s':'')+' recommended';
+  infoEl.style.display='flex';
+  grid.innerHTML=results.map((m,i)=>{
+    const genres=(m.genres||'').split('|').filter(Boolean).map(g=>'<span class="gt">'+esc(g)+'</span>').join('');
+    const imdb=m.imdb?'<button class="cb im" onclick="openIMDb(\''+esc(m.imdb)+'\')">IMDb &#8599;</button>':'';
+    const reason=m.reason?'<div class="re">&#128161; '+esc(m.reason)+'</div>':'';
+    return '<div class="card"><div class="rk">#'+(i+1)+'</div><div class="ti">'+esc(m.title)+'</div><div class="gs">'+genres+'</div><div class="st"><span>Score: <b>'+m.score+'</b></span><span>&#11088; <b>'+m.avg_rating+'</b></span><span>'+((m.votes||0).toLocaleString())+' votes</span></div>'+reason+'<div class="ca">'+imdb+'<button class="cb wa" onclick="askRate(\''+ea(m.title)+'\')">&#10003; Watched</button><button class="cb dl" onclick="doDislike(\''+ea(m.title)+'\')">&#128078; Dislike</button></div></div>';
+  }).join('');
+}
+
+/* ============ IMDB ============ */
+function openIMDb(url){
+  fetch('/api/open_imdb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})}).catch(()=>window.open(url,'_blank'));
+}
+
+/* ============ RATING MODAL ============ */
+function askRate(title){S.rateMov=title;S.rateVal=3;$('rm-t').textContent=title;updStars();$('rmod').classList.add('open')}
+function closeModal(){$('rmod').classList.remove('open');S.rateMov=null}
+$('spk').addEventListener('click',e=>{const s=e.target.closest('.s');if(!s)return;S.rateVal=+s.dataset.v;updStars()});
+$('spk').addEventListener('mouseover',e=>{const s=e.target.closest('.s');if(!s)return;const v=+s.dataset.v;$('spk').querySelectorAll('.s').forEach(x=>x.classList.toggle('on',+x.dataset.v<=v))});
+$('spk').addEventListener('mouseout',updStars);
+function updStars(){$('spk').querySelectorAll('.s').forEach(x=>x.classList.toggle('on',+x.dataset.v<=S.rateVal))}
+async function saveRate(){
+  if(!S.rateMov)return;
+  try{await fetch('/api/history/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:S.rateMov,rating:S.rateVal})});toast('"'+S.rateMov+'" rated '+S.rateVal+'/5','ok')}catch(e){toast('Failed','err')}
+  closeModal();
+}
+
+/* ============ DISLIKE ============ */
+async function doDislike(title){
+  try{await fetch('/api/history/dislike',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})});toast('"'+title+'" disliked','ok')}catch(e){toast('Failed','err')}
+}
+
+/* ============ HISTORY ============ */
+async function loadHist(){
+  try{
+    const d=await(await fetch('/api/history')).json();
+    const w=d.watched||{},dis=d.disliked||[];
+    $('wl').innerHTML=Object.keys(w).length?Object.entries(w).map(([t,r])=>'<div class="hi"><div><div class="ht">'+esc(t)+'</div><div class="hs">'+'&#11088;'.repeat(r)+' ('+r+'/5)</div></div><button onclick="rmHist(\''+ea(t)+'\',\'watched\')">&#10005; Remove</button></div>').join(''):'<div class="hemp">No movies watched yet.</div>';
+    $('dl').innerHTML=dis.length?dis.map(t=>'<div class="hi"><div class="ht">'+esc(t)+'</div><button onclick="rmHist(\''+ea(t)+'\',\'disliked\')">&#10005; Remove</button></div>').join(''):'<div class="hemp">No disliked movies.</div>';
+  }catch(e){toast('Failed to load history','err')}
+}
+async function rmHist(title,list){
+  try{await fetch('/api/history/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,list})});toast('"'+title+'" removed','ok');loadHist()}catch(e){toast('Failed','err')}
+}
+
+/* ============ TOAST ============ */
+function toast(msg,type){
+  const el=document.createElement('div');el.className='toast '+(type||'');el.textContent=msg;
+  $('tc').appendChild(el);setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.remove(),300)},3000);
+}
+
+/* ============ UTILS ============ */
+function esc(s){if(!s)return'';const d=document.createElement('div');d.textContent=s;return d.innerHTML}
+function ea(s){return(s||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'")}
+</script>
+</body>
+</html>

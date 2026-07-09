@@ -119,14 +119,16 @@ class MovieRecommender:
     def get_collaborative_score(self, title, candidate_title):
         """
         Returns collaborative similarity between two movies.
+
+        FIX: previously called self.collab.recommend(title, n=200), which
+        recomputes and re-sorts a full similarity pass over ALL movies —
+        and this function was being called once per candidate inside
+        hybrid_recommend's loop, so a single hybrid_recommend() call was
+        redoing that full expensive pass thousands of times.
+        Now uses a direct pairwise lookup that reuses a cached similarity
+        vector, so it's a single fast lookup instead of a full re-rank.
         """
-        results = self.collab.recommend(title, n=200)
-
-        for item in results:
-            if item["title"] == candidate_title:
-                return item["score"]
-
-        return 0.0
+        return self.collab.get_similarity_score(title, candidate_title)
     
     def hybrid_recommend(self, title, n=10, genre_filter=None):
 
@@ -145,7 +147,6 @@ class MovieRecommender:
                 continue
 
             movie = self.movies.iloc[i]
-            self.movie_id=(movie["movieId"])
 
             # 1. content signal
             content_score = content_sim
@@ -411,7 +412,14 @@ class MovieRecommender:
         if "watched" not in history:
             history["watched"] = {}
 
-        rating = max(1, min(5, int(user_rating))) if user_rating else 3
+        # FIX: int(user_rating) used to crash with an uncaught ValueError
+        # if user_rating was non-numeric (e.g. "abc"). Now falls back to
+        # the default rating of 3 for any invalid input instead of crashing.
+        try:
+            rating = max(1, min(5, int(float(user_rating)))) if user_rating else 3
+        except (TypeError, ValueError):
+            rating = 3
+
         history["watched"][movie_title] = rating
         self.save_history(history)
         print(f"  ✓ '{movie_title}' saved — rated {rating}/5")
