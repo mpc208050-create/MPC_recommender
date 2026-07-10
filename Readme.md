@@ -150,6 +150,9 @@ Under the hood, recommendations come from three signals blended together:
 - pyinstaller (only needed if you're building the `.exe` yourself)
 
 ---
+## additional explanation
+- **process of data customization** - the whole process of customization of datasets (/datasets) are inside
+     the path /data_customization_process as a jupiter notebook openly explaining every step
 
 ## Author
 
