@@ -17,23 +17,20 @@ import importlib
 
 def patch_scipy():
     """
-    Fix scipy.stats._distn_infrastructure.py bug.
+    Work around a scipy 1.17 bug in _distn_infrastructure.py:
 
-    scipy 1.17 has:
         for obj in [s for s in dir() if s.startswith('_doc_')]:
             exec('del ' + obj)
-        del obj    # ← NameError if the loop ran 0 iterations
+        del obj    # NameError if the loop above ran zero iterations
 
-    In a PyInstaller bundle, the _doc_ names may not exist in dir(),
-    so obj never gets assigned, and 'del obj' crashes.
-
-    This function patches the installed scipy source file before building.
+    In a PyInstaller bundle the _doc_ names sometimes aren't present in
+    dir(), so obj never gets assigned and this blows up at import time.
+    We patch the installed scipy source before building to avoid it.
     """
     try:
         import scipy.stats._distn_infrastructure as mod
         filepath = mod.__file__
     except Exception:
-        # If we can't even find the module, skip
         print("[WARN] Could not locate scipy.stats._distn_infrastructure — skipping patch")
         return
 
@@ -56,8 +53,8 @@ def patch_scipy():
         print("[OK] scipy _distn_infrastructure does not have the del obj bug")
         return
 
-    # Only patch the standalone 'del obj' line (not the one inside _gcutils)
-    # We look for the specific pattern: exec('del ' + obj) followed by del obj
+    # target only the standalone 'del obj' that follows the exec() line,
+    # not the other one inside _gcutils
     old = "    exec('del ' + obj)\ndel obj"
     new = "    exec('del ' + obj)\ntry:\n    del obj\nexcept NameError:\n    pass"
 
@@ -67,7 +64,7 @@ def patch_scipy():
             f.write(content)
         print(f"[OK] Patched scipy bug in: {filepath}")
     else:
-        # Fallback: just wrap every bare 'del obj\n' that isn't indented deeply
+        # exact pattern didn't match — fall back to scanning line by line
         lines = content.split('\n')
         new_lines = []
         for i, line in enumerate(lines):

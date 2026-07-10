@@ -12,8 +12,8 @@ class MovieRecommender:
 
     def __init__(self, csv_file):
         self.BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-        
-        # path for json history file
+
+        # where we persist watch history / dislikes
         self.user_history_file = os.path.join(
             self.BASE_DIR, "data", "user_history.json"
         )
@@ -23,8 +23,8 @@ class MovieRecommender:
         os.path.join(data_dir, "ratings.csv"),
         os.path.join(data_dir, "movies.csv")
         )
-        #loading links for forward searching the results
-        
+
+        # links.csv maps movieId -> imdbId, used for building IMDb URLs
         self.links = pd.read_csv(os.path.join(data_dir,"links.csv"))
         
         self.movieId_to_imdb=dict(zip(self.links["movieId"],self.links["imdbId"]))
@@ -34,7 +34,7 @@ class MovieRecommender:
         self.movies = pd.read_csv(csv_file)
         self.movies["content"] = self.movies.apply(self.build_content, axis=1)
 
-        # Computing quality score: rating × log(vote_count), then normalizing
+        # quality score = rating weighted by vote volume (log-dampened), normalized to [0,1]
         self.movies["movie_score"] = (
             self.movies["avg_rating"] * np.log1p(self.movies["rating_count"])
         )
@@ -46,20 +46,13 @@ class MovieRecommender:
 
         print(f"✓ Loaded {len(self.movies)} movies.")
 
-    # 
-    #  Content builder
-    # 
-
     def build_content(self, row):
         genres     = str(row["genres"]).replace("|", " ")
         tags       = str(row["tags"])
         popularity = "popular"     if row["rating_count"] >= 100 else ""
         quality    = "high_rating" if row["avg_rating"]   >= 4   else ""
         return f"{genres} {tags} {popularity} {quality}"
-    #
-    #  making the link to imdb
-    #
-    
+
     def get_imdb_link(self,movie_id):
         imdb_id=self.movieId_to_imdb.get(movie_id)
         
@@ -67,20 +60,9 @@ class MovieRecommender:
             return None
         imdb_id=str(int(imdb_id)).zfill(7)
         return f"https://www.imdb.com/title/tt{imdb_id}"
-    
-    
-    #
-    #  Core recommendation engine
-    # 
 
     def recommend(self, title, n=5, genre_filter=None):
-        """
-        Recommend movies similar to a given title.
-
-        NEW: genre_filter — optional string (e.g. "Sci-Fi") to narrow results.
-        NEW: disliked movies are fully excluded from results.
-        FIX: loop variable renamed (idx → i) to stop shadowing the outer idx.
-        """
+        """Recommend movies similar to a given title, blending content similarity with quality."""
         movie_idx = self.find_movie(title)
         if movie_idx is None:
             return []
@@ -103,7 +85,7 @@ class MovieRecommender:
                 if genre_filter.lower() in str(self.movies.iloc[i]["genres"]).lower()
             ]
 
-        # Excluding disliked movies
+        # never surface something the user already told us they dislike
         disliked = self.load_history().get("disliked", [])
         scored = [
             (i, s) for i, s in scored
@@ -118,15 +100,9 @@ class MovieRecommender:
 
     def get_collaborative_score(self, title, candidate_title):
         """
-        Returns collaborative similarity between two movies.
-
-        FIX: previously called self.collab.recommend(title, n=200), which
-        recomputes and re-sorts a full similarity pass over ALL movies —
-        and this function was being called once per candidate inside
-        hybrid_recommend's loop, so a single hybrid_recommend() call was
-        redoing that full expensive pass thousands of times.
-        Now uses a direct pairwise lookup that reuses a cached similarity
-        vector, so it's a single fast lookup instead of a full re-rank.
+        Pairwise collaborative similarity lookup, backed by a per-movie cache.
+        Avoids re-running a full similarity pass for every candidate — that's
+        what made hybrid_recommend so slow before this was cached.
         """
         return self.collab.get_similarity_score(title, candidate_title)
     
@@ -160,7 +136,7 @@ class MovieRecommender:
                 movie["title"]
             )
 
-            # FINAL HYBRID SCORE
+            # final blended score
             final_score = (
                 0.55 * content_score +
                 0.25 * quality_score +
@@ -185,7 +161,7 @@ class MovieRecommender:
     def recommend_from_titles(self, titles, n=5):
         """
         Recommend by averaging multiple movie taste vectors together.
-        Great for: "I liked Inception AND Interstellar AND Dune — what's next?"
+        Good for: "I liked Inception AND Interstellar AND Dune — what's next?"
         """
         valid_vectors  = []
         found_titles   = []
@@ -199,7 +175,7 @@ class MovieRecommender:
         if not valid_vectors:
             return []
 
-        # Fuse all vectors into one combined taste profile
+        # average the input vectors into one combined taste profile
         combined    = np.mean(np.vstack(valid_vectors), axis=0).reshape(1, -1)
         sim_scores  = cosine_similarity(combined, self.tfidf_matrix).flatten()
 
@@ -226,12 +202,8 @@ class MovieRecommender:
 
     def recommend_from_history(self, n=10):
         """
-        Personalized recommendations based on watch history + ratings.
-
-        FIX:  was missing `return final` at the end — now fixed.
-        ---  user ratings (1-5) are used to weight source movies.
-        ---  cold start fallback when no history exists.
-        ---  explains why each movie was recommended.
+        Personalized recommendations built from watch history + ratings.
+        Falls back to cold-start picks when there's no history yet.
         """
         history  = self.load_history()
         watched  = history.get("watched", {})
@@ -244,7 +216,7 @@ class MovieRecommender:
         aggregated = {}
 
         for movie, user_rating in watched.items():
-            # Weight by user rating (1–5 → 0.2–1.0)
+            # weight each source movie by how highly the user rated it (1-5 -> 0.2-1.0)
             weight  = (user_rating / 5.0) if isinstance(user_rating, (int, float)) else 0.6
             results = self.recommend(movie, n=15)
 
@@ -279,7 +251,7 @@ class MovieRecommender:
 
         final = []
         for title, data in sorted_movies[:n]:
-            # Unique sources, capped at 3 for readability
+            # de-dupe sources, cap at 3 so the reason string stays readable
             sources = list(dict.fromkeys(data["sources"]))[:3]
             final.append({
                 "title":      title,
@@ -292,15 +264,11 @@ class MovieRecommender:
 
         return final
 
-    # 
-    #  Helpers
-    # 
-
     def _apply_diversity(self, scored_movies, target_n):
         """
-        Greedy MMR-style diversity selection.
-        Penalizes genres that are already well-represented so you
-        don't get 6 Sci-Fi movies in a row.
+        Greedy MMR-style selection: penalizes genres that are already
+        well-represented in the picks so far, so we don't end up with
+        6 Sci-Fi movies in a row.
         """
         genre_count = {}
         selected    = []
@@ -329,7 +297,7 @@ class MovieRecommender:
         return selected
 
     def _build_output(self, scored_movies, reason=None):
-        """Convert (index, score) pairs into clean result dicts."""
+        """Convert (index, score) pairs into result dicts."""
         result = []
         for movie_i, score in scored_movies:
             movie = self.movies.iloc[movie_i]
@@ -345,10 +313,7 @@ class MovieRecommender:
         return result
 
     def _cold_start_recommendations(self, n=10):
-        """
-        Fallback for users with no history.
-        Returns the highest-scoring movies (quality x popularity).
-        """
+        """Fallback for users with no history — just the top movies by quality score."""
         top = self.movies.nlargest(n, "movie_score")
         result = []
         for _, movie in top.iterrows():
@@ -362,10 +327,6 @@ class MovieRecommender:
             })
         return result
 
-    # 
-    #  Fuzzy movie finder
-    #
-
     def find_movie(self, title):
         match = process.extractOne(title, self.movies["title"])
         if match is None:
@@ -373,20 +334,11 @@ class MovieRecommender:
         _, score, idx = match
         return idx if score >= 60 else None
 
-    # 
-    #  History management
-    # 
-
     def load_history(self):
-        """
-        Load user history from JSON.
-        Handles backward compatibility: old format used a list for watched,
-        new format uses a dict {title: rating}.
-        """
+        """Load user history, migrating the old list-based watched format to the dict format."""
         try:
             with open(self.user_history_file, "r") as f:
                 data = json.load(f)
-            # Backward compatibility with old list-based watched format
             if isinstance(data.get("watched"), list):
                 data["watched"] = {m: 3 for m in data["watched"]}
             return data
@@ -394,27 +346,16 @@ class MovieRecommender:
             return {"watched": {}, "disliked": []}
 
     def save_history(self, history):
-        """
-        makedirs ensures the data/ folder exists before saving.
-        Previously would crash if data/ didn't exist yet.(if happend then you
-        have touched files in directories)
-        """
         os.makedirs(os.path.dirname(self.user_history_file), exist_ok=True)
         with open(self.user_history_file, "w") as f:
             json.dump(history, f, indent=4)
 
     def add_to_history(self, movie_title, user_rating=None):
-        """
-        Now stores a 1-5 rating alongside each watched movie.
-        Old version just stored the title with no rating.
-        """
         history = self.load_history()
         if "watched" not in history:
             history["watched"] = {}
 
-        # FIX: int(user_rating) used to crash with an uncaught ValueError
-        # if user_rating was non-numeric (e.g. "abc"). Now falls back to
-        # the default rating of 3 for any invalid input instead of crashing.
+        # fall back to a default rating of 3 on any bad input instead of crashing
         try:
             rating = max(1, min(5, int(float(user_rating)))) if user_rating else 3
         except (TypeError, ValueError):
@@ -438,29 +379,24 @@ class MovieRecommender:
             print(f"  '{movie_title}' is already disliked.")
 
     def show_history(self):
-        """ Displaying watch history with star ratings and disliked movies."""
+        """Print watch history with star ratings, plus the disliked list."""
         history  = self.load_history()
         watched  = history.get("watched",  {})
         disliked = history.get("disliked", [])
 
         if watched:
-            print("\n  📽️  Watch History:") #used emojies for better presents
+            print("\n  📽️  Watch History:")
             for title, rating in watched.items():
-                stars = "⭐" * rating #also emojies here😂
+                stars = "⭐" * rating
                 print(f"     {title} — {stars} ({rating}/5)")
         else:
             print("\n  No watch history yet.")
 
         if disliked:
-            print("\n  👎 Disliked Movies:")# and here😊
+            print("\n  👎 Disliked Movies:")
             for title in disliked:
                 print(f"     {title}")
 
-# if you are reading this ... gotta tell you, you got a lotta nerves, it's boring right?
-
-# 
-#  Pretty printer with emojeis
-#
 
 def print_recommendations(results, header="Recommendations"):
     print(f"\n  🎬  {header}")
@@ -478,10 +414,6 @@ def print_recommendations(results, header="Recommendations"):
         print()
 
 
-# 
-#  Main menu
-# 
-# 😒
 MENU = """
   ╔══════════════════════════════════╗
   ║     🎬  Movie Recommender        ║

@@ -23,10 +23,10 @@ class CollaborativeRecommender:
         # store index mapping once
         self.movie_ids = self.user_movie_matrix.index.tolist()
 
-        # fast movie_id -> row-position lookup (avoids repeated list.index() scans)
+        # movie_id -> row position, so we're not doing list.index() scans everywhere
         self.movie_id_to_pos = {mid: pos for pos, mid in enumerate(self.movie_ids)}
 
-        # cache of similarity vectors per movie_id, filled in lazily on first use
+        # per-movie similarity vectors, computed lazily on first request
         self._sim_cache = {}
 
         # lookup tables
@@ -40,11 +40,8 @@ class CollaborativeRecommender:
 
         print(f"✓ Collaborative model loaded ({len(self.movie_ids)} movies)")
 
-    #
-    # FAST similarity (computed only when needed)
-    #
     def _get_similarities(self, movie_id):
-
+        # cache hit avoids recomputing cosine similarity against the whole matrix
         if movie_id in self._sim_cache:
             return self._sim_cache[movie_id]
 
@@ -62,12 +59,12 @@ class CollaborativeRecommender:
         self._sim_cache[movie_id] = sims
         return sims
 
-    #
-    # Single-pair lookup — used by hybrid scoring so we don't have to
-    # re-run the full recommend() pipeline (rank + sort + slice) for
-    # every candidate movie. Reuses the cached similarity vector.
-    #
     def get_similarity_score(self, title, candidate_title):
+        """
+        Single-pair lookup for hybrid scoring, so we don't have to run the
+        full recommend() pipeline (rank + sort + slice) per candidate movie.
+        Reuses the cached similarity vector from _get_similarities.
+        """
         movie_id = self.title_to_movie_id.get(title)
         candidate_id = self.title_to_movie_id.get(candidate_title)
 
@@ -84,9 +81,6 @@ class CollaborativeRecommender:
 
         return round(float(sims[candidate_pos]), 3)
 
-    # 
-    # Recommendation
-    # 
     def recommend(self, title, n=10):
 
         movie_id = self.title_to_movie_id.get(title)

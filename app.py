@@ -21,14 +21,11 @@ import time
 # ---------------------------------------------------------------------------
 # PATH RESOLUTION
 # ---------------------------------------------------------------------------
-# When running as a PyInstaller .exe, data files are extracted to a temp dir
-# at sys._MEIPASS. When running as a script, everything is next to this file.
+# When frozen (PyInstaller .exe), data files get extracted to sys._MEIPASS.
+# As a plain script, everything lives next to this file.
 #
-# DATA_DIR  = where CSV files, datasets/, templates/ live  (read-only)
-# WRITE_DIR = where user_history.json is saved               (read-write)
-#
-# For .exe: DATA_DIR = sys._MEIPASS, WRITE_DIR = folder containing the .exe
-# For script: DATA_DIR = WRITE_DIR = folder containing app.py
+# DATA_DIR  = CSVs, datasets/, templates/  (read-only)
+# WRITE_DIR = user_history.json            (read-write)
 # ---------------------------------------------------------------------------
 
 FROZEN = getattr(sys, "frozen", False)
@@ -40,38 +37,21 @@ else:
     DATA_DIR  = os.path.dirname(os.path.abspath(__file__))
     WRITE_DIR = DATA_DIR
 
-# ---------------------------------------------------------------------------
-# Make sure our project modules (main.py, collaborative.py) can be imported
-# ---------------------------------------------------------------------------
+# make sure main.py / collaborative.py are importable regardless of cwd
 sys.path.insert(0, DATA_DIR)
-
-# ---------------------------------------------------------------------------
-# PATCH: Override the BASE_DIR that main.py computes from __file__
-# ---------------------------------------------------------------------------
-# main.py does: self.BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-# When running as .exe, __file__ for main.py points inside the temp dir,
-# which is actually correct for reading CSVs. But user_history needs to be
-# writable, so we patch that path after construction.
-# ---------------------------------------------------------------------------
 
 from flask import Flask, request, jsonify, send_from_directory
 from main import MovieRecommender
 
-# ---------------------------------------------------------------------------
-# FLASK APP
-# ---------------------------------------------------------------------------
 app = Flask(
     __name__,
     template_folder=os.path.join(DATA_DIR, "templates"),
     static_folder=os.path.join(DATA_DIR, "static"),
 )
 
-# Serve index.html ourselves so we don't depend on Jinja2 template rendering
+# serving this manually so we don't pull in Jinja2 rendering for a static page
 INDEX_HTML_PATH = os.path.join(DATA_DIR, "templates", "index.html")
 
-# ---------------------------------------------------------------------------
-# ENGINE STATE
-# ---------------------------------------------------------------------------
 recommender = None
 engine_ready = threading.Event()
 engine_error = ""
@@ -83,7 +63,8 @@ def load_engine():
     try:
         csv_path = os.path.join(DATA_DIR, "movie_masterdf.csv")
         rec = MovieRecommender(csv_path)
-        # Patch the history file to write next to the .exe (not in temp dir)
+        # main.py derives this from __file__, which points into the temp
+        # extraction dir when frozen — redirect it to somewhere writable
         rec.user_history_file = os.path.join(WRITE_DIR, "data", "user_history.json")
         recommender = rec
         print(f"[OK] Engine loaded: {len(rec.movies)} movies")
@@ -95,25 +76,20 @@ def load_engine():
         engine_ready.set()
 
 
-# Start loading immediately
+# kick off loading immediately so the UI isn't blocked on startup
 threading.Thread(target=load_engine, daemon=True).start()
 
 
 def get_engine():
-    """Wait for engine to be ready, then return it or raise."""
+    """Block until the engine is ready, then return it (or raise if it failed)."""
     engine_ready.wait(timeout=120)
     if recommender is None:
         raise RuntimeError(engine_error or "Engine failed to load")
     return recommender
 
 
-# ---------------------------------------------------------------------------
-# ROUTES
-# ---------------------------------------------------------------------------
-
 @app.route("/")
 def index():
-    """Serve the HTML file directly (no Jinja dependency needed in .exe)."""
     with open(INDEX_HTML_PATH, "r", encoding="utf-8") as f:
         return f.read()
 
@@ -250,9 +226,6 @@ def api_open_imdb():
     return jsonify({"error": "Invalid URL"}), 400
 
 
-# ---------------------------------------------------------------------------
-# LAUNCH
-# ---------------------------------------------------------------------------
 PORT = 5199
 
 
@@ -265,11 +238,10 @@ def run_flask():
 def main():
     use_browser = "--browser" in sys.argv
 
-    # Start Flask server
     flask_thread = threading.Thread(target=run_flask, daemon=True)
     flask_thread.start()
 
-    # Give Flask a moment to bind the port
+    # give Flask a moment to actually bind the port before we try to hit it
     time.sleep(0.8)
     url = f"http://127.0.0.1:{PORT}"
 
@@ -284,7 +256,7 @@ def main():
             print("\n  Shutting down.")
         return
 
-    # Try pywebview for native desktop window
+    # prefer a native window via pywebview, fall back to the browser if it's missing
     try:
         import webview
         webview.create_window(
